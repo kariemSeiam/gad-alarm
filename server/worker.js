@@ -5,6 +5,8 @@ import { DurableObject } from "cloudflare:workers";
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const ACK_MS = 9000;
+const HOME_TZ = "Africa/Cairo";
+const CATEGORIES = ["محكمة", "مرور", "مكتب", "شخصي"];
 
 export default {
   async fetch(req, env) {
@@ -42,7 +44,7 @@ export class Hub extends DurableObject {
   }
 
   async load() {
-    return (await this.ctx.storage.get("s")) || { rev: 0, alarms: {}, phone: null, report: null, events: [] };
+    return { rev: 0, alarms: {}, appointments: {}, phone: null, report: null, events: [], ...(await this.ctx.storage.get("s")) };
   }
   save(s) { return this.ctx.storage.put("s", s); }
 
@@ -123,7 +125,8 @@ export class Hub extends DurableObject {
         capabilities: { tools: {} },
         serverInfo: { name: "gad-alarm", version: "1.0.0" },
         instructions:
-          "Alarms on the user's Android phone. Times are the phone's local time (HH:MM). " +
+          "Alarms and appointments on the user's Android phone. Times are the phone's local time (HH:MM). " +
+          "Anything with a date the user must attend (court session, traffic department, office, personal) goes in add_appointment so the phone rings before it. " +
           "An alarm is only guaranteed when the result says confirmed=true; otherwise tell the user it is not on the phone yet.",
       });
     if (method === "ping") return rpc(id, {});
@@ -179,6 +182,23 @@ export class Hub extends DurableObject {
       delete s.alarms[a.id];
       return this.commit(s, a.id, true);
     }
+    if (name === "add_appointment") return this.addAppointment(s, a);
+    if (name === "list_appointments") {
+      const today = local(Date.now(), s.phone?.tz || HOME_TZ).date;
+      const list = Object.values(s.appointments)
+        .filter((x) => x.date >= (a.from || today) && (!a.to || x.date <= a.to) && (!a.category || x.category === a.category))
+        .sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time))
+        .map((x) => ({ ...x, reminders: x.reminders.map((r) => ({ ...r, on_phone: !!s.report?.armed?.some((z) => z.id === r.alarm_id) })) }));
+      return { phone_online: !!this.socket(), appointments: list };
+    }
+    if (name === "delete_appointment") {
+      const ap = s.appointments[a.id];
+      if (!ap) throw new Error(`no appointment with id ${a.id}; call list_appointments`);
+      for (const r of ap.reminders) delete s.alarms[r.alarm_id];
+      delete s.appointments[a.id];
+      const out = await this.commit(s, ap.reminders.map((r) => r.alarm_id), true);
+      return { ...out, id: a.id, title: ap.title };
+    }
     if (name === "ring_now" || name === "stop_ringing") {
       const want = name === "ring_now";
       if (!this.send({ t: "cmd", cmd: want ? "ring" : "stop", seconds: Math.min(a.seconds || 20, 120), volume: a.volume }))
@@ -189,7 +209,36 @@ export class Hub extends DurableObject {
     throw new Error("unknown tool " + name);
   }
 
-  async commit(s, alarmId, deleted = false) {
+  async addAppointment(s, a) {
+    const title = String(a.title || "").trim().slice(0, 120);
+    if (!title) throw new Error("title is required");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date || "")) throw new Error("date must be YYYY-MM-DD");
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(a.time || "")) throw new Error("time must be HH:MM, 24-hour");
+    const category = CATEGORIES.includes(a.category) ? a.category : "شخصي";
+    const now = local(Date.now(), s.phone?.tz || HOME_TZ);
+    const stamp = `${now.date} ${now.time}`;
+    if (`${a.date} ${a.time}` <= stamp) throw new Error(`that time already passed; now is ${stamp} on the phone`);
+    // wall-clock arithmetic: "a day before" means the same clock time the day before
+    const [y, mo, d] = a.date.split("-").map(Number);
+    const [h, mi] = a.time.split(":").map(Number);
+    const at = (min) => new Date(Date.UTC(y, mo - 1, d, h, mi) - min * 60000).toISOString();
+    const wanted = [...new Set((a.remind_before_minutes ?? [1440, 120]).map((n) => Math.max(0, Math.round(+n) || 0)))].slice(0, 5);
+    let before = wanted.filter((n) => `${at(n).slice(0, 10)} ${at(n).slice(11, 16)}` > stamp);
+    if (!before.length) before = [0];
+    const id = crypto.randomUUID().slice(0, 8);
+    const reminders = before.map((n, i) => {
+      const alarm = clean({ id: `${id}-${i}`, date: at(n).slice(0, 10), time: at(n).slice(11, 16), label: `${category}: ${title}`, ramp_seconds: 20 });
+      s.alarms[alarm.id] = alarm;
+      return { alarm_id: alarm.id, minutes_before: n, date: alarm.date, time: alarm.time };
+    });
+    s.appointments[id] = { id, title, category, date: a.date, time: a.time, place: String(a.place || "").slice(0, 120), notes: String(a.notes || "").slice(0, 500), reminders };
+    const out = await this.commit(s, reminders.map((r) => r.alarm_id));
+    return { ...out, id, appointment: s.appointments[id] };
+  }
+
+  async commit(s, ids, deleted = false) {
+    const list = [].concat(ids);
+    const alarmId = list[0];
     s.rev++;
     await this.save(s);
     const rev = s.rev;
@@ -197,7 +246,8 @@ export class Hub extends DurableObject {
     const after = sent ? await this.wait((x) => (x.report?.rev ?? 0) >= rev) : s;
     const applied = sent && (after.report?.rev ?? 0) >= rev;
     const armed = after.report?.armed?.find((x) => x.id === alarmId);
-    const confirmed = applied && (deleted ? !armed : !!armed || after.alarms[alarmId]?.enabled === false);
+    const has = (id) => after.report?.armed?.some((x) => x.id === id);
+    const confirmed = applied && list.every((id) => (deleted ? !has(id) : has(id) || after.alarms[id]?.enabled === false));
     return {
       confirmed,
       id: alarmId,
@@ -292,6 +342,21 @@ const TOOLS = [
       vibrate: { type: "boolean" },
     }),
   },
+  {
+    name: "add_appointment",
+    description: "Save a dated appointment (court session, traffic errand, office, personal) and ring the phone before it. By default it rings the same time the day before and 2 hours before. confirmed=true means the phone armed every reminder.",
+    inputSchema: obj({
+      title: { type: "string" },
+      date: { type: "string", description: "YYYY-MM-DD" },
+      time: { type: "string", description: "HH:MM 24-hour" },
+      category: { type: "string", enum: CATEGORIES },
+      place: { type: "string" },
+      notes: { type: "string", description: "case number, papers to bring, etc." },
+      remind_before_minutes: { type: "array", items: { type: "integer" }, description: "default [1440, 120]; 0 = at the time itself" },
+    }, ["title", "date", "time"]),
+  },
+  { name: "list_appointments", description: "Upcoming appointments, soonest first, with whether each reminder is on the phone.", inputSchema: obj({ from: { type: "string" }, to: { type: "string" }, category: { type: "string", enum: CATEGORIES } }) },
+  { name: "delete_appointment", description: "Delete an appointment and its reminders.", inputSchema: obj({ id: { type: "string" } }, ["id"]) },
   { name: "delete_alarm", description: "Delete an alarm by id.", inputSchema: obj({ id: { type: "string" } }, ["id"]) },
   { name: "ring_now", description: "Ring the phone now for a few seconds (test, or find the phone). Makes noise.", inputSchema: obj({ seconds: { type: "integer" }, volume: { type: "integer" } }) },
   { name: "stop_ringing", description: "Stop whatever is ringing on the phone.", inputSchema: obj({}) },

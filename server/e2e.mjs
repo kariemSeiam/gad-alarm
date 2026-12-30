@@ -42,6 +42,14 @@ check("ring_now confirmed", (await call("ring_now", { seconds: 5 })).confirmed =
 check("stop confirmed", (await call("stop_ringing")).confirmed === true);
 check("delete confirmed", (await call("delete_alarm", { id: a.id })).confirmed === true);
 await call("delete_alarm", { id: b.id });
+const far = new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10);
+const ap = await call("add_appointment", { title: "جلسة تجربة", date: far, time: "09:00", category: "محكمة" });
+check("appointment armed with two reminders", ap.confirmed === true && ap.appointment.reminders.length === 2, ap);
+const aps = await call("list_appointments");
+check("appointment listed on phone", aps.appointments[0]?.reminders.every((r) => r.on_phone), aps);
+check("past appointment refused", !!(await call("add_appointment", { title: "x", date: "2020-01-01", time: "09:00" })).error);
+check("appointment delete confirmed", (await call("delete_appointment", { id: ap.id })).confirmed === true);
+check("reminders gone with it", (await call("list_alarms")).alarms.length === 0);
 const phone = await call("get_phone");
 check("get_phone shows the device", phone.online && phone.device.model === "FAKE", phone);
 ws.close();
