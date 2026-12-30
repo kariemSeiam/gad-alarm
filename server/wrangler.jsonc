@@ -1,0 +1,10 @@
+{
+  "name": "gad-alarm",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "account_id": "51aa8ff0f265623628277eeee21cd0ea",
+  "workers_dev": false,
+  "routes": [{ "pattern": "gad-alarm.kariem.dev", "custom_domain": true }],
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }]
+}
