@@ -58,7 +58,7 @@ class LinkService : Service() {
         live = this
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("link", "الاتصال", NotificationManager.IMPORTANCE_MIN))
-        val n = Notification.Builder(this, "link").setSmallIcon(R.drawable.ic_stat).setContentTitle("Gad Alarm شغال")
+        val n = Notification.Builder(this, "link").setSmallIcon(R.drawable.ic_stat).setContentTitle("أجندة جاد شغالة")
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -100,7 +100,9 @@ class LinkService : Service() {
             override fun onOpen(ws: WebSocket, r: Response) { main.post {
                 if (ws !== socket) return@post
                 connected = true; wait = 2000
-                sendOps(); send("hello")
+                // hello first: it tells the server which version and revision it is talking to
+                send("hello"); sendOps()
+                MainActivity.changed()
             } }
             override fun onMessage(ws: WebSocket, text: String) { main.post { if (ws === socket) receive(text) } }
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
@@ -124,8 +126,10 @@ class LinkService : Service() {
         val m = runCatching { JSONObject(text) }.getOrNull() ?: return
         try {
             when (m.getString("t")) {
+                "items" -> Store.mergeItems(this, m.getJSONArray("items"))
                 "state" -> {
                     Store.applyServer(this, m.getInt("rev"), m.getJSONArray("alarms"))
+                    if (m.has("items_rev")) Store.setItemsRev(this, m.getInt("items_rev"))
                     Scheduler.sync(this)
                     send("report")
                 }
@@ -145,7 +149,7 @@ class LinkService : Service() {
         val ws = socket ?: return
         if (!connected) return
         val events = Store.takeEvents(this)
-        val m = JSONObject().put("t", type).put("rev", Store.rev(this))
+        val m = JSONObject().put("t", type).put("rev", Store.rev(this)).put("items_rev", Store.itemsRev(this))
             .put("armed", JSONArray(Store.armed(this))).put("events", JSONArray(events))
             .put("ringing", RingService.ringing != null).put("health", Health.json(this))
             .put("device", JSONObject().put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL)

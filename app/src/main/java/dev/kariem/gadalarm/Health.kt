@@ -52,7 +52,7 @@ object Health {
         )
         if (maker in strict) list += Check(
             "vendor", "التشغيل في الخلفية (${Build.MANUFACTURER})",
-            if (maker == "honor" || maker == "huawei") "App launch ← Gad Alarm ← يدوي، وفعّل التلاتة"
+            if (maker == "honor" || maker == "huawei") "App launch ← أجندة جاد ← يدوي، وفعّل التلاتة"
             else "اسمح بالتشغيل التلقائي وفي الخلفية",
             Store.flag(c, "vendor"), launchScreens(c)
         )

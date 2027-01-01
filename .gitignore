@@ -5,3 +5,7 @@ local.properties
 *.jks
 *.apk
 .wrangler/
+.dev.vars
+# the owner's logo, not ours to publish
+app/src/main/assets/logo.png
+app/src/main/res/drawable-nodpi/icon_fg.png

@@ -1,164 +1,168 @@
 package dev.kariem.gadalarm
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
-import android.app.TimePickerDialog
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.text.InputType
-import android.text.format.DateFormat
-import android.view.View
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Switch
-import dev.kariem.gadalarm.Ui.button
-import dev.kariem.gadalarm.Ui.card
-import dev.kariem.gadalarm.Ui.dp
-import dev.kariem.gadalarm.Ui.text
-import java.util.Date
-import java.util.Locale
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
+/** The screens are assets/index.html; this hands them the data and does what only the phone can. */
 class MainActivity : Activity() {
-    private val main = Handler(Looper.getMainLooper())
-    private lateinit var body: LinearLayout
-    private var drawn = ""
-    private val dayNames = arrayOf("الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت")
+    companion object {
+        @Volatile private var live: MainActivity? = null
+        fun changed() { live?.let { a -> a.runOnUiThread { a.js("onNative()") } } }
+        /** path: "home", "new" or "item/ID" */
+        fun open(c: Context, path: String): PendingIntent = PendingIntent.getActivity(
+            c, 0, Intent(c, MainActivity::class.java).setData(Uri.parse("gad://$path")),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        private const val SAVE = 2
+        private const val LOAD = 3
+    }
 
+    private lateinit var web: WebView
+    private var ready = false
+    private var first: String? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.BG
-        body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(24), dp(18), dp(32))
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        web = WebView(this).apply {
+            setBackgroundColor(Ui.BG)
+            settings.javaScriptEnabled = true
+            settings.blockNetworkLoads = true
+            settings.textZoom = (100 * resources.configuration.fontScale).toInt().coerceIn(90, 130)
+            addJavascriptInterface(Bridge(), "G")
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
+                override fun onPageFinished(v: WebView, url: String) { ready = true; first?.let { js(it) }; first = null }
+            }
+            loadUrl("file:///android_asset/index.html")
         }
-        setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(body) })
+        setContentView(web)
+        if (b == null) follow(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
 
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); follow(i) }
+
+    private fun follow(i: Intent) {
+        val text = i.getStringExtra(Intent.EXTRA_TEXT)
+        when {
+            i.action == Intent.ACTION_SEND && text != null -> js("openQuick(${JSONObject.quote(text.take(600))})")
+            i.data?.host == "new" -> js("openQuick('')")
+            i.data?.host == "item" -> js("openItem(${JSONObject.quote(i.data?.lastPathSegment ?: "")})")
+        }
+    }
+
+    private fun js(code: String) { if (ready) web.evaluateJavascript(code, null) else if (code != "onNative()") first = code }
+
     override fun onResume() {
         super.onResume()
-        Scheduler.sync(this)
+        live = this
         LinkService.start(this)
-        drawn = ""
-        fun tick() { draw(); main.postDelayed({ tick() }, 1500) }
-        tick()
-    }
-
-    override fun onPause() { super.onPause(); main.removeCallbacksAndMessages(null) }
-
-    private fun changed() {
         Scheduler.sync(this)
-        LinkService.flush()
-        drawn = ""
-        draw()
+    }
+    override fun onPause() { live = null; super.onPause() }
+    override fun onDestroy() { web.destroy(); super.onDestroy() }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (!ready) return super.onBackPressed()
+        web.evaluateJavascript("goBack()") { if (it != "true") moveTaskToBack(true) }
     }
 
-    private fun clock(ms: Long) = DateFormat.getTimeFormat(this).format(Date(ms))
-    private fun whenText(ms: Long) = java.text.SimpleDateFormat("EEEE d MMMM", Locale("ar", "EG")).format(Date(ms)) + " · " + clock(ms)
+    private fun stored() { Scheduler.sync(this); LinkService.flush() }
+    private fun go(vararg list: Intent) = runOnUiThread {
+        if (list.none { runCatching { startActivity(it) }.isSuccess }) say("مفيش تطبيق يفتحها")
+    }
+    private fun say(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
 
-    private fun draw() {
-        val alarms = Store.alarms(this).sortedBy { it.time }
-        val armed = Store.armed(this).associate { it.getString("id") to it.getLong("next") }
-        val checks = Health.checks(this)
-        val now = "${LinkService.connected}|${alarms}|${armed}|${checks.map { it.ok }}"
-        if (now == drawn) return
-        drawn = now
-        body.removeAllViews()
+    /** Called from the page, on a background thread. */
+    inner class Bridge {
+        private val c get() = this@MainActivity
 
-        body.addView(card(
-            text(Health.deviceName(this), 22f, Ui.TEXT, true),
-            text("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}", 13f, Ui.DIM),
-            text(if (LinkService.connected) "● متوصل، Claude يقدر يظبط المنبهات" else "○ مش متوصل دلوقتي. المنبهات المتظبطة هترن برضه",
-                14f, if (LinkService.connected) Ui.GOOD else Ui.BAD).apply { setPadding(0, dp(8), 0, 0) }
-        ))
+        @JavascriptInterface fun newId() = UUID.randomUUID().toString().take(8)
+        @JavascriptInterface fun state(): String = JSONObject()
+            .put("items", JSONArray(Store.items(c))).put("priv", Store.priv(c))
+            .put("alarms", JSONArray(Store.alarms(c).map { it.json() })).put("armed", JSONArray(Store.armed(c)))
+            .put("checks", JSONArray(Health.checks(c).map { JSONObject().put("key", it.key).put("title", it.title).put("why", it.why).put("ok", it.ok) }))
+            .put("connected", LinkService.connected).toString()
 
-        val next = armed.values.minOrNull()
-        body.addView(card(
-            text("المنبه الجاي", 13f, Ui.DIM),
-            text(next?.let { clock(it) } ?: "مفيش", 48f, Ui.ACCENT, true),
-            text(next?.let { whenText(it) } ?: "ضيف منبه من هنا، أو قول لـ Claude", 14f, Ui.DIM)
-        ))
+        @JavascriptInterface fun saveItem(j: String) { Store.editItem(c, JSONObject(j)); stored() }
+        @JavascriptInterface fun savePriv(id: String, j: String) = Store.setPriv(c, id, JSONObject(j))
+        @JavascriptInterface fun removeItem(id: String) { Store.deleteItem(c, id); stored() }
+        @JavascriptInterface fun saveAlarm(j: String) {
+            var a = Alarm.from(JSONObject(j))
+            // a one-off needs its day, or it would ring again after an update
+            if (a.enabled && a.days.isEmpty() && a.date.isEmpty()) a = a.copy(date = Alarm.dateOf(a.next(System.currentTimeMillis())!!))
+            Store.edit(c, a); stored()
+        }
+        @JavascriptInterface fun removeAlarm(id: String) { Store.delete(c, id); stored() }
 
-        val todo = checks.filter { !it.ok }
-        if (todo.isNotEmpty()) {
-            val box = card(text("ناقص ${todo.size} عشان تعتمد عليه", 18f, Ui.BAD, true))
-            for (k in todo) {
-                box.addView(text(k.title, 16f, Ui.TEXT, true).apply { setPadding(0, dp(12), 0, 0) })
-                box.addView(text(k.why, 13f, Ui.DIM))
-                box.addView(button("افتح الإعداد", false) { open(k) })
-                if (k.key == "vendor") box.addView(button("ظبطتها ✓", false) { Store.setFlag(this, "vendor", true); changed(); LinkService.report() })
+        @JavascriptInterface fun fix(key: String) { Health.checks(c).find { it.key == key }?.let { go(*it.fix.toTypedArray()) } }
+        @JavascriptInterface fun vendorDone() { Store.setFlag(c, "vendor", true); LinkService.report() }
+        @JavascriptInterface fun testRing() = Scheduler.ringNow(c, 10, 60)
+        @JavascriptInterface fun dial(n: String) = go(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", n, null)))
+        @JavascriptInterface fun whatsapp(n: String, text: String) {
+            val u = Uri.parse("https://wa.me/$n" + if (text.isEmpty()) "" else "?text=" + Uri.encode(text))
+            go(Intent(Intent.ACTION_VIEW, u).setPackage("com.whatsapp"), Intent(Intent.ACTION_VIEW, u).setPackage("com.whatsapp.w4b"), Intent(Intent.ACTION_VIEW, u))
+        }
+        @JavascriptInterface fun share(text: String) =
+            go(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+        @JavascriptInterface fun backup() = runOnUiThread {
+            pick(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").putExtra(Intent.EXTRA_TITLE, "gad-agenda-${java.time.LocalDate.now()}.json"), SAVE)
+        }
+        @JavascriptInterface fun restore() = runOnUiThread { pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), LOAD) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pick(i: Intent, code: Int) {
+        runCatching { startActivityForResult(i.addCategory(Intent.CATEGORY_OPENABLE), code) }.onFailure { say("الموبايل مفتحش الملفات") }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        val u = data?.data ?: return
+        if (result != RESULT_OK) return
+        runCatching {
+            if (code == SAVE) {
+                val all = JSONObject().put("gad", 1).put("items", JSONArray(Store.items(this))).put("priv", Store.priv(this))
+                    .put("alarms", JSONArray(Store.alarms(this).map { it.json() }))
+                contentResolver.openOutputStream(u, "wt")!!.use { it.write(all.toString(1).toByteArray()) }
+                say("النسخة اتحفظت")
+            } else if (code == LOAD) {
+                val o = JSONObject(contentResolver.openInputStream(u)!!.use { it.readBytes().decodeToString() })
+                require(o.getInt("gad") == 1)
+                val items = o.getJSONArray("items")
+                val alarms = o.getJSONArray("alarms")
+                // read it all before touching anything, so a broken file changes nothing
+                val list = List(items.length()) { items.getJSONObject(it) }.onEach { it.getString("id"); Items.reminders(it) }
+                val rings = List(alarms.length()) { Alarm.from(alarms.getJSONObject(it)) }
+                list.forEach { Store.editItem(this, it) }
+                rings.forEach { Store.edit(this, it) }
+                o.optJSONObject("priv")?.let { p -> p.keys().forEach { Store.setPriv(this, it, p.getJSONObject(it)) } }
+                stored()
+                say("رجع ${list.size} ميعاد")
             }
-            body.addView(box)
-        }
-
-        for (a in alarms) body.addView(row(a, armed[a.id]))
-        body.addView(button("+ منبه جديد") { edit(null) })
-        body.addView(button("جرّب الرنة (10 ثواني)", false) { Scheduler.ringNow(this, 10, 60) })
-    }
-
-    private fun open(k: Health.Check) {
-        for (i in k.fix) if (runCatching { startActivity(i) }.isSuccess) return
-    }
-
-    private fun row(a: Alarm, next: Long?): View {
-        val days = if (a.days.isNotEmpty()) a.days.joinToString("، ") { dayNames[Alarm.DAYS.indexOf(it)] }
-        else if (a.date.isNotEmpty()) "مرة واحدة · ${a.date}" else "مرة واحدة"
-        val info = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            addView(text(a.time, 32f, if (a.enabled) Ui.TEXT else Ui.DIM, true))
-            addView(text(listOf(a.label, days).filter { it.isNotEmpty() }.joinToString(" · "), 13f, Ui.DIM))
-            if (a.enabled && next == null) addView(text("مش متظبط على الموبايل", 13f, Ui.BAD))
-        }
-        val on = Switch(this).apply {
-            isChecked = a.enabled
-            setOnCheckedChangeListener { _, v ->
-                var x = a.copy(enabled = v)
-                // switching an old one-off back on means its next occurrence
-                if (v && x.days.isEmpty()) x = x.copy(date = "").let { it.copy(date = Alarm.dateOf(it.next(System.currentTimeMillis())!!)) }
-                Store.edit(this@MainActivity, x)
-                changed()
-            }
-        }
-        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(info); addView(on) }
-        return card(line).apply {
-            setOnClickListener { edit(a) }
-            setOnLongClickListener {
-                AlertDialog.Builder(this@MainActivity).setMessage("أمسح منبه ${a.time}؟")
-                    .setPositiveButton("امسح") { _, _ -> Store.delete(this@MainActivity, a.id); changed() }
-                    .setNegativeButton("لأ", null).show()
-                true
-            }
-        }
-    }
-
-    private fun edit(old: Alarm?) {
-        val (h, m) = (old?.time ?: "07:00").split(":").map { it.toInt() }
-        TimePickerDialog(this, { _, hh, mm ->
-            val picked = BooleanArray(7) { old?.days?.contains(Alarm.DAYS[it]) == true }
-            val label = EditText(this).apply { hint = "اسم المنبه (اختياري)"; inputType = InputType.TYPE_CLASS_TEXT; setText(old?.label ?: "") }
-            AlertDialog.Builder(this).setTitle("يتكرر أيام إيه؟ (سيبها فاضية لمرة واحدة)")
-                .setMultiChoiceItems(dayNames, picked) { _, i, v -> picked[i] = v }
-                .setView(label)
-                .setPositiveButton("احفظ") { _, _ ->
-                    var a = (old ?: Alarm(UUID.randomUUID().toString().take(8), "07:00")).copy(
-                        time = String.format(Locale.US, "%02d:%02d", hh, mm), date = "", enabled = true,
-                        days = Alarm.DAYS.filterIndexed { i, _ -> picked[i] }, label = label.text.toString()
-                    )
-                    if (a.days.isEmpty()) a = a.copy(date = Alarm.dateOf(a.next(System.currentTimeMillis())!!))
-                    Store.edit(this, a)
-                    changed()
-                }
-                .setNegativeButton("إلغاء", null).show()
-        }, h, m, DateFormat.is24HourFormat(this)).show()
+        }.onFailure { Log.w("gad", "backup file", it); say("الملف ده مش نسخة من الأجندة") }
     }
 }

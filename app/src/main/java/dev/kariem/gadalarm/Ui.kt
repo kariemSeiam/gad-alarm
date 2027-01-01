@@ -10,13 +10,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 object Ui {
-    val BG = Color.parseColor("#0E0F13")
-    val CARD = Color.parseColor("#1A1C23")
-    val ACCENT = Color.parseColor("#FFB020")
-    val TEXT = Color.parseColor("#F4F4F6")
-    val DIM = Color.parseColor("#9A9DA8")
-    val GOOD = Color.parseColor("#3DD68C")
-    val BAD = Color.parseColor("#FF6B6B")
+    val BG = Color.parseColor("#0E0E0E")
+    val CARD = Color.parseColor("#1A1A1A")
+    val ACCENT = Color.parseColor("#D8AC52")
+    val TEXT = Color.parseColor("#F3EFE6")
+    val DIM = Color.parseColor("#A39D90")
 
     fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -27,14 +25,6 @@ object Ui {
     }
 
     fun Context.round(color: Int, radius: Int = 18) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
-
-    fun Context.card(vararg views: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = round(CARD)
-        setPadding(dp(18), dp(14), dp(18), dp(14))
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
-        views.forEach { addView(it) }
-    }
 
     fun Context.button(label: String, filled: Boolean = true, onClick: () -> Unit) =
         text(label, 16f, if (filled) BG else ACCENT, true).apply {

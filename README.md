@@ -1,6 +1,11 @@
 # gad-alarm
 
-منبهات ومواعيد على موبايل Android، بتتظبط بالكلام من Claude.
+أجندة محامي ومنبهات على موبايل Android، بتتسجل من التطبيق أو بالكلام من Claude.
+
+- أقسام: شغل المرور، المحكمة، المكتب، مواعيد شخصية، ملاحظات.
+- كل ميعاد معاه الورق المطلوب، والمنبه، وتاريخ القرارات والتأجيلات.
+- widget لأقرب المواعيد على الشاشة الرئيسية.
+- أسماء الموكلين وتليفوناتهم بتفضل على الموبايل ومش بتتبعت للسيرفر.
 
 تقول: «عندي جلسة الأحد الساعة 9»، فالموعد يتسجل والموبايل يرن قبله بيوم وقبله بساعتين.
 
@@ -18,8 +23,9 @@ Claude  ──MCP──▶  server/ (Cloudflare Worker)  ◀──WebSocket─�
 
 | الأداة | بتعمل إيه |
 |---|---|
-| `add_appointment` | موعد (محكمة، مرور، مكتب، شخصي) وبتذكير قبله |
-| `list_appointments` / `delete_appointment` | عرض ومسح المواعيد |
+| `save_item` / `list_items` / `delete_item` | تسجيل وعرض ومسح أي حاجة في الأجندة |
+| `record_result` | القرار اللي حصل والميعاد الجديد |
+| `add_appointment` / `list_appointments` / `delete_appointment` | الأسماء القديمة، لسه شغالة |
 | `set_alarm` / `list_alarms` / `delete_alarm` | المنبهات العادية |
 | `ring_now` / `stop_ringing` | رن دلوقتي / وقف |
 | `get_phone` | حالة الموبايل وصلاحياته |
@@ -37,7 +43,9 @@ KEYSTORE_PASS=<باسورد ملف التوقيع>
 1. **السيرفر:** غيّر `account_id` والدومين في `server/wrangler.jsonc`، وبعدين `wrangler deploy` و`wrangler secret put` للمفتاحين.
 2. **التوقيع:** `keytool -genkeypair -keystore release.jks -alias gad -keyalg RSA -keysize 2048 -validity 10000`
 3. **التطبيق:** غيّر عنوان السيرفر في `app/build.gradle.kts`، وابني بـ JDK 17 وGradle 8.9: `gradle :app:assembleRelease`
-4. **Claude:** ضيف connector على `https://<الدومين>/mcp/<MCP_TOKEN>`.
+4. **اللوجو:** مش موجود هنا. حط صورتك في `app/src/main/assets/logo.png` و`app/src/main/res/drawable-nodpi/icon_fg.png`.
+5. **الاختبارات:** `node server/logic.test.mjs` و`node server/ui.test.mjs` و`node server/e2e.mjs` (الأخير محتاج `TEST_DEVICE_TOKEN` و`TEST_MCP_TOKEN` في `.secrets`).
+6. **Claude:** ضيف connector على `https://<الدومين>/mcp/<MCP_TOKEN>`.
 
 ## على أجهزة HONOR وHuawei
 

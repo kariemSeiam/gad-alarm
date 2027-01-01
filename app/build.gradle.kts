@@ -13,8 +13,9 @@ android {
         applicationId = "dev.kariem.gadalarm"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
+        manifestPlaceholders["label"] = "أجندة جاد"
         buildConfigField("String", "SERVER", "\"wss://gad-alarm.kariem.dev/device/ws\"")
         buildConfigField("String", "TOKEN", "\"${secrets["DEVICE_TOKEN"]}\"")
     }
@@ -30,6 +31,14 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
+        }
+        // installs beside the real app and talks only to the relay's test room
+        create("trial") {
+            initWith(getByName("release"))
+            isDebuggable = true
+            applicationIdSuffix = ".test"
+            manifestPlaceholders["label"] = "أجندة تجربة"
+            buildConfigField("String", "TOKEN", "\"${secrets["TEST_DEVICE_TOKEN"]}\"")
         }
     }
     buildFeatures { buildConfig = true }

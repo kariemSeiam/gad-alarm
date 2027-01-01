@@ -11,6 +11,7 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val id = i.data?.lastPathSegment ?: return
         if (id == "link") { LinkService.start(c); return }
+        if (id == "ask") { ask(c); Scheduler.sync(c); return }
         c.startForegroundService(
             Intent(c, RingService::class.java).putExtra("id", id)
                 .putExtra("seconds", i.getIntExtra("seconds", 0)).putExtra("volume", i.getIntExtra("volume", 80))
@@ -21,6 +22,16 @@ class AlarmReceiver : BroadcastReceiver() {
             Store.event(c, "rang", id)
             Scheduler.sync(c)
         }
+    }
+
+    private fun ask(c: Context) {
+        val list = Items.waiting(c).ifEmpty { return }
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("ask", "حصل إيه في الميعاد", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.notify(3, Notification.Builder(c, "ask").setSmallIcon(R.drawable.ic_stat).setAutoCancel(true)
+            .setContentTitle("حصل إيه؟ سجّل القرار والميعاد الجاي")
+            .setContentText(list.joinToString("، ") { it.optString("title") })
+            .setContentIntent(MainActivity.open(c, if (list.size == 1) "item/" + list[0].getString("id") else "home")).build())
     }
 }
 

@@ -15,14 +15,15 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
 
     <application
-        android:label="Gad Alarm"
-        android:icon="@drawable/icon"
+        android:label="${label}"
+        android:icon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:allowBackup="false"
         android:directBootAware="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -30,6 +31,11 @@
             <intent-filter>
                 <action android:name="android.intent.action.SHOW_ALARMS"/>
                 <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
         <activity android:name=".RingActivity" android:exported="false" android:directBootAware="true"
@@ -44,6 +50,10 @@
                 android:value="keeps the user's own alarm remote-control connection open"/>
         </service>
 
+        <receiver android:name=".Widget" android:exported="false" android:directBootAware="true" android:label="${label}">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
+        </receiver>
         <receiver android:name=".AlarmReceiver" android:exported="false" android:directBootAware="true"/>
         <receiver android:name=".SystemReceiver" android:exported="true" android:directBootAware="true">
             <intent-filter>

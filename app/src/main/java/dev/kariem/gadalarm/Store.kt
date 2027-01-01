@@ -64,7 +64,7 @@ object Store {
     }
 
     fun alarms(c: Context) = array(c, "alarms").map { Alarm.from(it) }
-    fun alarm(c: Context, id: String) = alarms(c).find { it.id == id }
+    fun alarm(c: Context, id: String) = (alarms(c) + Items.reminders(c)).find { it.id == id }
     fun rev(c: Context) = prefs(c).getInt("rev", 0)
     fun flag(c: Context, key: String) = prefs(c).getBoolean(key, false)
     fun setFlag(c: Context, key: String, v: Boolean) { prefs(c).edit().putBoolean(key, v).commit() }
@@ -74,7 +74,7 @@ object Store {
     /** The server's wanted state, with our not-yet-acknowledged edits laid on top. */
     @Synchronized fun applyServer(c: Context, rev: Int, list: JSONArray) {
         var alarms = List(list.length()) { Alarm.from(list.getJSONObject(it)) }
-        for (op in array(c, "ops")) alarms = applyOp(alarms, op)
+        for (op in array(c, "ops")) if ("item" !in op.getString("op")) alarms = applyOp(alarms, op)
         save(c, alarms)
         prefs(c).edit().putInt("rev", rev).commit()
     }
@@ -82,10 +82,53 @@ object Store {
         if (op.getString("op") == "delete") list.filter { it.id != op.getString("id") }
         else Alarm.from(op.getJSONObject("alarm")).let { a -> list.filter { it.id != a.id } + a }
 
-    @Synchronized private fun addOp(c: Context, op: JSONObject) {
+    fun items(c: Context) = array(c, "items")
+    fun item(c: Context, id: String) = items(c).find { it.getString("id") == id }
+    fun itemsRev(c: Context) = prefs(c).getInt("items_rev", 0)
+    fun setItemsRev(c: Context, rev: Int) { prefs(c).edit().putInt("items_rev", rev).commit() }
+
+    /** Changed items from the server. One with an edit still waiting here keeps the edit. */
+    @Synchronized fun mergeItems(c: Context, list: JSONArray) {
+        val mine = array(c, "ops").map { itemId(it) }.toSet()
+        val fresh = List(list.length()) { list.getJSONObject(it) }.filter { it.getString("id") !in mine }
+        putItems(c, fresh)
+    }
+    private fun putItems(c: Context, fresh: List<JSONObject>) {
+        val ids = fresh.map { it.getString("id") }.toSet()
+        put(c, "items", items(c).filter { it.getString("id") !in ids } + fresh.filter { !it.optBoolean("deleted") })
+        // a snoozed reminder of a changed item is about the old version
+        snoozes(c).keys().asSequence().toList().filter { it.substringBeforeLast("-") in ids }.forEach { snooze(c, it, null) }
+    }
+    private fun itemId(op: JSONObject) = when (op.getString("op")) {
+        "item" -> op.getJSONObject("item").getString("id")
+        "unitem" -> op.getString("id")
+        else -> ""
+    }
+    @Synchronized fun editItem(c: Context, i: JSONObject) { putItems(c, listOf(i)); queueItem(c, JSONObject().put("op", "item").put("item", i)) }
+    @Synchronized fun deleteItem(c: Context, id: String) {
+        putItems(c, listOf(JSONObject().put("id", id).put("deleted", true)))
+        queueItem(c, JSONObject().put("op", "unitem").put("id", id))
+        setPriv(c, id, null)
+    }
+    /** Only the last version of an item needs to reach the server. */
+    private fun queueItem(c: Context, op: JSONObject) {
+        put(c, "ops", array(c, "ops").filter { itemId(it) != itemId(op) } + number(c, op))
+    }
+
+    /** Client names and phones: encrypted until the phone is unlocked, and never part of anything sent. */
+    private fun secret(c: Context) = c.applicationContext.getSharedPreferences("private", Context.MODE_PRIVATE)
+    fun priv(c: Context) = JSONObject().also { o -> secret(c).all.forEach { (k, v) -> o.put(k, JSONObject(v as String)) } }
+    fun setPriv(c: Context, id: String, o: JSONObject?) {
+        secret(c).edit().apply { if (o == null) remove(id) else putString(id, o.toString()) }.commit()
+    }
+
+    private fun number(c: Context, op: JSONObject): JSONObject {
         val n = prefs(c).getInt("opn", 0) + 1
         prefs(c).edit().putInt("opn", n).commit()
-        op.put("t", "op").put("n", n)
+        return op.put("t", "op").put("n", n)
+    }
+    @Synchronized private fun addOp(c: Context, op: JSONObject) {
+        number(c, op)
         save(c, applyOp(alarms(c), op))
         put(c, "ops", array(c, "ops") + op)
     }
