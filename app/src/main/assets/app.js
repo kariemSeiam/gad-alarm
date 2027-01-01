@@ -69,6 +69,7 @@ function dayView() {
   const any = S.items.some((i) => !i.done && i.section !== "ملاحظات");
   if (!any) out.push(h(".empty", null, h("b", null, "لسه مفيش مواعيد"), "دوس «سجّل حاجة» واكتب زي ما بتتكلم: جلسة كود 15 الأحد 10 ص"));
   if (g.tomorrow.length) out.push(h("button.big.ghost", { onclick: () => G.share(dayText(g.tomorrow, L.day(L.iso(t), 1))) }, "ابعت جدول بكرة"));
+  if (any) out.push(h("button.big.ghost", { onclick: () => listReport("") }, "تقرير PDF بالمواعيد"));
   return out;
 }
 const dayText = (list, d) => [`جدول ${L.long(d)}`, ...list.map((i) => `• ${[i.time && L.clock(i.time), i.title, i.place].filter(Boolean).join(" - ")}` + (i.papers.length ? `\n  الورق: ${i.papers.map((p) => p.t).join("، ")}` : ""))].join("\n");
@@ -84,6 +85,7 @@ function sectionsView() {
     h("h2", null, TITLES[section], h("button.chip", { onclick: () => { section = ""; draw(); } }, "كل الأقسام")),
     section === "مكتب" && h(".chips", null, ["", "العاشر", "بلبيس"].map((b) => h("button.chip" + (b === branch ? ".on" : ""), { onclick: () => { branch = b; draw(); } }, b ? `فرع ${b}` : "الفرعين"))),
     list.length ? list.map((i) => card(i, true)) : h(".empty", null, h("b", null, "فاضي"), "اللي تسجله هنا هيظهر بترتيب ميعاده"),
+    list.length > 0 && section !== "ملاحظات" && h("button.big.ghost", { onclick: () => listReport(section) }, "تقرير PDF بالقسم"),
   ];
 }
 
@@ -270,6 +272,7 @@ function detail(id) {
       i.done ? h("button.big.ghost", { onclick: () => { save({ ...i, done: false, done_at: "" }); toast("رجعت للمفتوح"); } }, "رجّعها مفتوحة")
         : h("button.big.ghost", { onclick: () => { back(); save({ ...i, done: true, done_at: L.iso(new Date()) }); toast("اتنقلت للي خلص", "تراجع", () => save({ ...i })); } }, note ? "مش محتاجها" : "خلصت"),
       i.log.length > 0 && [h("h2", null, "اللي حصل قبل كده"), h(".facts", null, i.log.slice().reverse().map((l) => fact(l.date ? L.long(l.date) : "", l.text)))],
+      !note && h("button.big.ghost", { onclick: () => caseReport(i) }, "تقرير PDF"),
       sure("امسحها", "دوس تاني للمسح النهائي", () => { const keep = { ...i }, kp = { ...p }; back(); G.removeItem(i.id); refresh(); toast("اتمسحت", "تراجع", () => save({ ...keep, id: "" }, kp)); }),
     ];
   }, true);
@@ -307,6 +310,35 @@ function result(i) {
   }
 }
 
+/** Choose what goes in, make the file, then open or send it. */
+function reportSheet(hint, options, build) {
+  const on = Object.fromEntries(options.filter((o) => o.on).map((o) => [o.key, true]));
+  let file = "", state = "";
+  const me = sheet("تقرير PDF", () => [
+    h("p.hint", null, hint),
+    options.length > 0 && !state && [h("label", null, "ضيف للتقرير"), chips(options.map((o) => [o.key, o.name]), (k) => on[k], (k) => (on[k] = !on[k]))],
+    !state && h("button.big", { onclick: () => { const [data, name] = build(on); state = "busy"; me.redraw(); G.report(JSON.stringify(data), name); } }, "اعمل التقرير"),
+    state === "busy" && h("p.read", null, "بيتعمل"),
+    state === "ready" && [h("p.read", null, "التقرير جاهز، ومحفوظ كمان في Downloads"), h("button.big", { onclick: () => G.shareFile(file) }, "ابعته"), h("button.big.ghost", { onclick: () => G.openFile(file) }, "افتحه")],
+    state === "bad" && [h("p.read", null, "التقرير ماتعملش"), h("button.big", { onclick: () => { state = ""; me.redraw(); } }, "جرّب تاني")],
+  ]);
+  window.onReport = (u) => { file = u; state = u ? "ready" : "bad"; if (stack.includes(me)) me.redraw(); };
+}
+const stamp = () => L.iso(new Date());
+function caseReport(i) {
+  const p = secret(i);
+  reportSheet("بيطلع باللوجو واسمك، وفيه الميعاد واللي حصل والورق. التليفون والخانة الخاصة مش بيدخلوه.",
+    [p.client && { key: "client", name: "اسم الموكل" }, (i.ask || i.alt || i.notes) && { key: "more", name: "الطلب والملاحظات" }].filter(Boolean),
+    (on) => [{ kind: "case", item: i, client: on.client ? p.client : "", more: !!on.more }, `تقرير ${i.title} ${stamp()}`]);
+}
+function listReport(s) {
+  const all = S.items.filter((i) => !i.done && i.section !== "ملاحظات" && (s ? i.section === s && (!branch || i.branch === branch) : !i.date || i.date >= stamp())).sort(L.order);
+  const title = s ? TITLES[s] + (branch ? `، فرع ${branch}` : "") : "جدول المواعيد";
+  reportSheet(`${title}: ${count(all.length, "ميعاد", "ميعادين", "مواعيد")}، باللوجو واسمك.`,
+    all.some((i) => secret(i).client) ? [{ key: "client", name: "أسماء الموكلين" }] : [],
+    (on) => [{ kind: "list", title, items: all, clients: on.client ? Object.fromEntries(all.map((i) => [i.id, secret(i).client])) : null }, `${title} ${stamp()}`]);
+}
+
 function alarmSheet(old) {
   const DAY = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"], N = ["السبت", "الأحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة"];
   const a = old ? JSON.parse(JSON.stringify(old)) : { id: "", time: "07:00", date: "", days: [], label: "", enabled: true, volume: 80, ramp_seconds: 30, snooze_minutes: 9, vibrate: true };
@@ -338,6 +370,7 @@ function stand() {
     saveItem: (j) => put(d.items, JSON.parse(j)), savePriv: (id, j) => (d.priv[id] = JSON.parse(j)), removeItem: (id) => { d.items = d.items.filter((i) => i.id !== id); delete d.priv[id]; },
     saveAlarm: (j) => put(d.alarms, JSON.parse(j)), removeAlarm: (id) => (d.alarms = d.alarms.filter((a) => a.id !== id)),
     fix() {}, vendorDone() {}, testRing() {}, backup() {}, restore() {},
+    report(j, n) { this.log.push(["report", j, n]); setTimeout(() => window.onReport("demo")); }, shareFile(u) { this.log.push(["file", u]); }, openFile() {},
     share(t) { this.log.push(["share", t]); }, dial(n) { this.log.push(["dial", n]); }, whatsapp(n, t) { this.log.push(["wa", n, t]); },
   };
 }

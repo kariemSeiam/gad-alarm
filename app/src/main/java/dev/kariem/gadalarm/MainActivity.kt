@@ -15,6 +15,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,12 +36,14 @@ class MainActivity : Activity() {
     }
 
     private lateinit var web: WebView
+    private lateinit var root: FrameLayout
     private var ready = false
     private var first: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        WebView.enableSlowWholeDocumentDraw() // the report is drawn into a PDF, past the edge of the screen
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.BG
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -56,7 +59,8 @@ class MainActivity : Activity() {
             }
             loadUrl("file:///android_asset/index.html")
         }
-        setContentView(web)
+        root = FrameLayout(this).apply { addView(web) }
+        setContentView(root)
         if (b == null) follow(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -128,6 +132,16 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun share(text: String) =
             go(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+        @JavascriptInterface fun report(j: String, name: String) = runOnUiThread {
+            Report(c, root, JSONObject(j).toString(), name) { u -> js("onReport(${JSONObject.quote(u?.toString() ?: "")})") }.start()
+        }
+        @JavascriptInterface fun openFile(u: String) =
+            go(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(u), "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        @JavascriptInterface fun shareFile(u: String) {
+            val i = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, Uri.parse(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            i.clipData = android.content.ClipData.newRawUri(null, Uri.parse(u))
+            go(Intent.createChooser(i, null))
+        }
         @JavascriptInterface fun backup() = runOnUiThread {
             pick(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").putExtra(Intent.EXTRA_TITLE, "gad-agenda-${java.time.LocalDate.now()}.json"), SAVE)
         }

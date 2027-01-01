@@ -72,6 +72,16 @@ const c1 = await p.evaluate(() => S.items.find((i) => i.id === "c1"));
 ok("case moved with history", c1.date === "2027-01-16" && c1.time === "10:00" && c1.log.length === 2 && c1.log[1].date === "2027-01-03", JSON.stringify(c1));
 ok("page shows the new date", (await p.locator(".sheet").innerText()).includes("السبت 16 يناير"));
 
+await btn("تقرير PDF").click();
+await p.locator(".sheet").last().getByText("اسم الموكل").click();
+await btn("اعمل التقرير").click();
+await btn("ابعته").click();
+const rep = await p.evaluate(() => JSON.parse(G.log.find((l) => l[0] === "report")[1]));
+ok("report carries the client only when asked, never the phone", rep.client === "موكل تجريبي" && !JSON.stringify(rep).includes("0100000"), JSON.stringify(rep));
+ok("report file is handed to share", await p.evaluate(() => G.log.at(-1).join() === "file,demo"));
+await shot("8-report"); await fits("report");
+await p.evaluate(() => goBack());
+
 await btn("عدّل").click();
 await shot("5-edit"); await fits("edit");
 await p.locator(".sheet").last().getByText("المرور").first().scrollIntoViewIfNeeded();
@@ -103,6 +113,21 @@ await p.evaluate(() => { G.saveItem(JSON.stringify({ id: "x", section: "محكم
 ok("text is never markup", await p.locator("#main img").count() === 0 && (await text()).includes("<img"));
 const small = await p.evaluate(() => [...document.querySelectorAll("button")].filter((x) => x.offsetParent && x.getBoundingClientRect().height < 44).map((x) => x.innerText));
 ok("every button is at least 44px tall", !small.length, small.join("|"));
+const r = await ctx.newPage();
+r.on("pageerror", (e) => errors.push(String(e)));
+await r.goto(p.url().replace("index.html", "report.html"));
+const item = { ...rep.item, title: "جنحة <b>كود</b> 15", ask: "البراءة", notes: "كلام طويل في سطر واحد ".repeat(400), papers: Array.from({ length: 30 }, (_, n) => ({ t: `ورقة ${n + 1}`, ok: n % 2 === 0 })), log: Array.from({ length: 25 }, (_, n) => ({ date: `2026-${String(n % 12 + 1).padStart(2, "0")}-10`, text: "تأجيل للاطلاع" })) };
+const lay = (d) => r.evaluate(async (d) => { const n = await render(d); return { n, spill: [...document.querySelectorAll(".content")].filter((c) => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1).length, orphan: [...document.querySelectorAll(".content")].filter((c) => c.lastElementChild?.tagName === "H2").length, text: document.body.innerText, bold: document.querySelectorAll("h1 b").length }; }, d);
+const big = await lay({ kind: "case", item, client: "موكل تجريبي", more: true });
+ok("long report breaks into pages with nothing cut", big.n > 2 && !big.spill && !big.orphan && big.text.includes("ورقة 30") && big.text.split("طويل").length === 401, JSON.stringify({ ...big, text: big.text.split("طويل").length }));
+ok("report text is never markup", big.bold === 0);
+if (out) for (let k = 0; k < 2; k++) await r.locator(".page").nth(k).screenshot({ path: `${out}/r${k + 1}.png` });
+const plain = await lay({ kind: "case", item: rep.item, client: "", more: false });
+ok("short report is one page without client or plans", plain.n === 1 && !plain.text.includes("موكل تجريبي") && !plain.text.includes("الطلب"), plain.text);
+if (out) await r.locator(".page").first().screenshot({ path: `${out}/r-case.png` });
+const ls = await lay({ kind: "list", title: "جدول المواعيد", items: await p.evaluate(() => S.items.filter((i) => !i.done && i.section !== "ملاحظات").sort(L.order)), clients: null });
+ok("list report fits", ls.n === 1 && !ls.spill && ls.text.includes("جدول المواعيد"), JSON.stringify(ls));
+if (out) await r.locator(".page").first().screenshot({ path: `${out}/r-list.png` });
 ok("no script errors", !errors.length, errors.join("\n"));
 await b.close();
 console.log(bad ? `${bad} of ${n} FAILED` : `ALL ${n} PASS`);

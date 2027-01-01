@@ -13,8 +13,8 @@ android {
         applicationId = "dev.kariem.gadalarm"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
         manifestPlaceholders["label"] = "أجندة جاد"
         buildConfigField("String", "SERVER", "\"wss://gad-alarm.kariem.dev/device/ws\"")
         buildConfigField("String", "TOKEN", "\"${secrets["DEVICE_TOKEN"]}\"")
